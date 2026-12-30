@@ -145,7 +145,13 @@ def check_mean_states(scorer: LabelScorer, texts: list[str], layer: int | None =
     in a full pass and states-only (whose fingerprint then differs from the last token's)."""
     plain = scorer.form_scores_many(texts)
     scorer.keep_states, scorer.state_layer, scorer.state_pool = True, layer, "mean"
-    assert torch.equal(scorer.form_scores_many(texts), plain)
+    scores = scorer.form_scores_many(texts)
+    # To the bit, except from a model that leaves the other positions out of its last layers when only the
+    # last one's logits are asked for (Gemma 4): the mean does not let it, and the two ways round differently.
+    if getattr(scorer.model.config, "num_kv_shared_layers", 0):
+        torch.testing.assert_close(scores, plain, atol=1e-4, rtol=0)
+    else:
+        assert torch.equal(scores, plain)
     for t, head in zip(texts, scorer.heads(texts), strict=True):
         assert scorer.states[t].tolist() == pytest.approx(mean_state(scorer, t, head, layer), abs=1e-4)
     want = dict(scorer.states)
@@ -189,6 +195,28 @@ def test_batched_mean_states(teacher, task, request, layer):
     scorer._encode_prefix()
     assert not scorer._packable
     check_mean_states(scorer, TEXTS, layer)
+
+
+@pytest.mark.parametrize("teacher", [unpackable("sliding")])
+def test_only_the_mean_asks_for_the_last_position_by_its_index(teacher, task, request):
+    """The texts' pass asks for the last position's logits by a count, which lets Gemma 4 leave the other
+    positions out of the layers that reuse an earlier layer's keys and values, and by the position's index
+    only when the mean reads every position's state."""
+    model, tok = request.getfixturevalue(teacher)
+    scorer = LabelScorer(model, tok, task)
+    asked = []
+    hook = model.register_forward_pre_hook(
+        lambda _, args, kwargs: asked.append(kwargs.get("logits_to_keep")), with_kwargs=True
+    )
+    try:
+        scorer.form_scores_many(["meh"])
+        scorer.keep_states, scorer.state_pool = True, "mean"
+        scorer.form_scores_many(["meh"])
+    finally:
+        hook.remove()
+    count, index = [a for a in asked if a is not None]  # the other passes keep every position's logits
+    assert isinstance(count, int) and count == 1
+    assert index.tolist() == [len(scorer.text_ids("meh")) - 1]
 
 
 def test_the_last_token_pool_changes_no_fingerprint(lm, task, tmp_path):  # noqa: F811

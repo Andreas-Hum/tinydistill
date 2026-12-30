@@ -28,9 +28,10 @@
   Each copy now has its own.
 - Fix: with transformers 5.23 or newer, `label --probe-pool mean` read only the state at the text's last
   token from a Gemma 4 teacher whose last layers reuse an earlier layer's keys and values: asked for one
-  position's logits by a count, such a model leaves the other positions out of those layers. The texts' pass
-  now asks for the last position by its index, so every position runs through every layer, as it did before
-  transformers 5.23.
+  position's logits by a count, such a model leaves the other positions out of those layers. With the mean,
+  the texts' pass now asks for the last position by its index, so every position runs through every layer, as
+  it did before transformers 5.23. Such a teacher's scores with the mean then differ from those without it in
+  their last bits.
 - The teacher passes the prompt's cache to the model as `cache` where transformers takes that name (from 5.24;
   it stops taking `past_key_values` in 5.40), and as `past_key_values` with an older transformers.
 

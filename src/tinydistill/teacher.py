@@ -573,15 +573,16 @@ class LabelScorer(_Prompt):
                 if n:
                     cache = _rows(self._prefix_cache, torch.zeros(len(group), dtype=torch.long, device=dev))
                     xs = torch.tensor([ids[i] for i in group], device=dev)
-                    # The last position's logits, asked for by its index: asked for as a count, a model may
-                    # leave the other positions out of its last layers (Gemma 4 does), where the mean pool
-                    # reads their states, and the last position's scores then differ in their last bits.
+                    # The last position's logits. Asked for as a count, a model may leave the other positions
+                    # out of its last layers (Gemma 4 does), which saves their work; the mean pool reads
+                    # their states there, so it asks by the position's index and every position runs.
+                    mean = self.keep_states and self.state_pool == "mean"
                     res, head = self._forward(
                         self.keep_states,
                         input_ids=xs,
                         cache=cache,
                         use_cache=True,
-                        logits_to_keep=torch.tensor([n - 1], device=dev),
+                        logits_to_keep=torch.tensor([n - 1], device=dev) if mean else 1,
                     )
                     first = torch.log_softmax(res.logits[:, -1].float(), -1)
                     src = list(range(len(group)))  # each text's row in the cache
