@@ -25,7 +25,10 @@
 - Fix: with transformers 5.25 or newer, a teacher with linear-attention layers (such as Qwen3.5) gave scores,
   and hidden states for the probe, that differed from a plain forward pass. The copies of the prompt's cache
   that the texts and their continuations run against shared its count of the tokens seen so far, so every
-  pass added to that count. Each copy now has its own.
+  pass added to that count. Each copy now has its own. What such a teacher cached with transformers 5.25 or
+  newer is not computed again: delete its `teacher-<cache>.*` files from the cache directory
+  (`tinydistill cache DIR` lists the caches with the teacher of the runs that use them) or label into a new
+  `--cache-dir`.
 - Fix: with transformers 5.23 or newer, `label --probe-pool mean` read only the state at the text's last
   token from a Gemma 4 teacher whose last layers reuse an earlier layer's keys and values: asked for one
   position's logits by a count, such a model leaves the other positions out of those layers. With the mean,
