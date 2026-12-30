@@ -1,5 +1,6 @@
 import copy
 import math
+import warnings
 
 import pytest
 import torch
@@ -43,9 +44,9 @@ def reference(scorer: LabelScorer, text: str, head: str = "") -> list[float]:
 def previous_implementation(scorer: LabelScorer, text: str, batch: int = 2) -> list[float]:
     """The scorer before tree attention (v0.1.0), applied to every continuation: extend a copy of the prompt
     cache with the text, then repeat it per continuation and score right-padded batches."""
-    model, dev = scorer.model, scorer.device
-    cache = model(torch.tensor([scorer.prefix_ids]), use_cache=True).past_key_values
-    out = model(torch.tensor([scorer.text_ids(text)]), past_key_values=cache, use_cache=True)
+    model, dev, arg = scorer.model, scorer.device, scorer._cache_arg  # the model's name for its cache
+    cache = getattr(model(torch.tensor([scorer.prefix_ids]), use_cache=True), arg)
+    out = model(torch.tensor([scorer.text_ids(text)]), use_cache=True, **{arg: cache})
     first_lp = torch.log_softmax(out.logits[0, -1].float(), -1)
     scores: list[float] = []
     for start in range(0, len(scorer.forms), batch):
@@ -59,7 +60,7 @@ def previous_implementation(scorer: LabelScorer, text: str, batch: int = 2) -> l
         total = first_lp[tokens[:, 0]]
         c2 = copy.deepcopy(cache)
         c2.batch_repeat_interleave(len(chunk))
-        logits = model(tokens[:, :-1], past_key_values=c2, use_cache=True).logits
+        logits = model(tokens[:, :-1], use_cache=True, **{arg: c2}).logits
         lp = torch.log_softmax(logits.float(), -1).gather(-1, tokens[:, 1:, None])[..., 0]
         scores.extend((total + (lp * mask[:, 1:]).sum(-1)).tolist())
     return scores
@@ -678,6 +679,21 @@ def test_unpackable_teachers_score_texts_as_batch_rows(lm, teacher, task, reques
     plain = LabelScorer(*lm, task)
     plain.form_scores("x")
     assert plain._packable  # plain attention layers still pack
+
+
+@pytest.mark.parametrize("teacher", ["lm", unpackable("hybrid"), unpackable("sliding")])
+@pytest.mark.parametrize("wrapped", [False, True])
+def test_the_cache_goes_to_the_model_under_the_name_it_takes(teacher, wrapped, task, request):
+    """transformers renamed ``past_key_values`` to ``cache`` and warns that it stops taking the old name in
+    5.40: no pass, packed or as batch rows, gives the cache under a name the model warns about, also
+    through a wrapper whose forward names neither."""
+    model, tok = request.getfixturevalue(teacher)
+    if wrapped:
+        model = Biased(model, torch.zeros(model.config.vocab_size))
+    scorer = LabelScorer(model, tok, task)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("error", message=".*past_key_values")
+        scorer.form_scores_many(["great product, would buy again", "", "meh"])
 
 
 @pytest.mark.parametrize("teacher", [unpackable("hybrid"), unpackable("sliding")])

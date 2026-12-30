@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0 (2026-12-30)
 
 - `label --probe-pool mean`: the probe reads the mean of the teacher's states over the text's own tokens instead
   of the state at its last token (default `last`, unchanged; see `docs/guide/teacher.md`).
@@ -22,6 +22,18 @@
 - Benchmarks: four tasks of the FastFit paper's FewMany benchmark on its test sets (claim stance, argument
   topic, Amazon products, DBpedia): level with its 5-shot results where the teacher is good at the task,
   below them on Amazon products, where it is not (`examples/claim-stance55/` and the others).
+- Fix: with transformers 5.25 or newer, a teacher with linear-attention layers (such as Qwen3.5) gave scores,
+  and hidden states for the probe, that differed from a plain forward pass. The copies of the prompt's cache
+  that the texts and their continuations run against shared its count of the tokens seen so far, so every
+  pass added to that count. Each copy now has its own.
+- Fix: with transformers 5.23 or newer, `label --probe-pool mean` read only the state at the text's last
+  token from a Gemma 4 teacher whose last layers reuse an earlier layer's keys and values: asked for one
+  position's logits by a count, such a model leaves the other positions out of those layers. With the mean,
+  the texts' pass now asks for the last position by its index, so every position runs through every layer, as
+  it did before transformers 5.23. Such a teacher's scores with the mean then differ from those without it in
+  their last bits.
+- The teacher passes the prompt's cache to the model as `cache` where transformers takes that name (from 5.24;
+  it stops taking `past_key_values` in 5.40), and as `past_key_values` with an older transformers.
 
 ## 0.7.1 (2026-11-09)
 
