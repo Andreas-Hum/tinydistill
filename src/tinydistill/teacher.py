@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import inspect
 import json
 import math
 import os
@@ -33,6 +34,7 @@ from urllib.parse import urlsplit
 import numpy as np
 import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers.modeling_outputs import CausalLMOutputWithPast
 
 from .task import LETTERS, Task
 
@@ -285,6 +287,7 @@ class LabelScorer(_Prompt):
         """``similar``: a ``Retriever`` that picks each text's own few-shot examples (instead of
         ``examples``)."""
         self.model = model.eval()
+        self._cache_arg = _cache_arg(model)  # the name the model takes its cache under (see _forward)
         self.max_tokens = max_tokens  # tokens per forward pass when packing several texts
         self.device = next(model.parameters()).device
         self.shortlist = (
@@ -450,7 +453,9 @@ class LabelScorer(_Prompt):
         or with ``state_layer`` that layer's output at the positions ``rows`` (None: every position), so
         that both come in the same rows. With ``state_pool`` "mean", the states at every position: those
         of ``state_layer``, or the LM head's input as the decoder's final norm outputs it. A hook records
-        them, so there is no second pass."""
+        them, so there is no second pass. ``cache`` is passed on under the model's own name for it."""
+        if self._cache_arg != "cache":  # a transformers from before the rename
+            kwargs[self._cache_arg] = kwargs.pop("cache", None)
         if not keep:
             return self.model(**kwargs), None
         seen: list[torch.Tensor] = []
@@ -515,10 +520,10 @@ class LabelScorer(_Prompt):
             out, head = self._forward(
                 self.keep_states,
                 input_ids=ids[:, start : start + chunk],
-                past_key_values=cache,
+                cache=cache,
                 use_cache=True,
             )
-            cache = out.past_key_values
+            cache = getattr(out, self._cache_arg)
         self._prefix_cache = cache
         self._prefix_last = torch.log_softmax(out.logits[0, -1].float(), -1)
         self._prefix_state = None if head is None else head[0, -1].float()  # an empty text's state
@@ -574,7 +579,7 @@ class LabelScorer(_Prompt):
                     res, head = self._forward(
                         self.keep_states,
                         input_ids=xs,
-                        past_key_values=cache,
+                        cache=cache,
                         use_cache=True,
                         logits_to_keep=torch.tensor([n - 1], device=dev),
                     )
@@ -608,9 +613,13 @@ class LabelScorer(_Prompt):
                     valid = torch.arange(w, device=dev)[None] < lengths[fs][:, None]
                     mask = torch.ones((len(fs), P + n + w), dtype=torch.long, device=dev)
                     mask[:, P + n :] = valid
-                    logits = self.model(
-                        inp[fs, :w], attention_mask=mask, past_key_values=_rows(cache, at), use_cache=True
-                    ).logits
+                    logits = self._forward(
+                        False,
+                        input_ids=inp[fs, :w],
+                        attention_mask=mask,
+                        cache=_rows(cache, at),
+                        use_cache=True,
+                    )[0].logits
                     for k in range(0, len(fs), 64):  # log p(target) = logit(target) - logsumexp, in float32
                         part, sel = logits[k : k + 64].float(), fs[k : k + 64]
                         lp = part.gather(-1, tgt[sel, :w, None])[..., 0] - torch.logsumexp(part, -1)
@@ -681,7 +690,7 @@ class LabelScorer(_Prompt):
                 input_ids=tokens[None],
                 attention_mask=self._additive(allow)[None, None],
                 position_ids=positions[None],
-                past_key_values=self._prefix_cache,
+                cache=self._prefix_cache,
                 use_cache=True,
                 logits_to_keep=torch.tensor(keep, device=dev),
             )
@@ -715,6 +724,16 @@ class LabelScorer(_Prompt):
             lp = torch.where(rows == n, self._prefix_last[view.targets], lp)
             results.append(self._totals(lp, view))
         return torch.stack(results)
+
+
+def _cache_arg(model) -> str:
+    """The name ``model`` takes its cache under and returns it under: ``cache``, or ``past_key_values``
+    before transformers 5.24 renamed it (the old name is taken until 5.40). A forward that names neither
+    (a wrapper around a model) gets the name the installed transformers uses."""
+    names = set(inspect.signature(model.forward).parameters)
+    if not names & {"cache", "past_key_values"}:
+        names = set(CausalLMOutputWithPast.__dataclass_fields__)
+    return "cache" if "cache" in names else "past_key_values"
 
 
 def _tensors(obj) -> Iterator[torch.Tensor]:
