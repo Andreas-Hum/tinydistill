@@ -26,6 +26,11 @@
   that differed from a plain forward pass. The copies of the prompt's cache that the texts and their
   continuations run against shared its count of the tokens seen so far, so every pass added to that count.
   Each copy now has its own.
+- Fix: with transformers 5.23 or newer, `label --probe-pool mean` read only the state at the text's last
+  token from a Gemma 4 teacher whose last layers reuse an earlier layer's keys and values: asked for one
+  position's logits by a count, such a model leaves the other positions out of those layers. The texts' pass
+  now asks for the last position by its index, so every position runs through every layer, as it did before
+  transformers 5.23.
 
 ## 0.7.1 (2026-11-09)
 
