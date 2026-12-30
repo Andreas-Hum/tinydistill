@@ -736,8 +736,9 @@ def _nbytes(cache) -> int:
 
 def _rows(cache, index: torch.Tensor):
     """A new cache of the given batch rows of ``cache``, which stays as it was: the copy shares its tensors
-    until ``reorder_cache`` replaces each one with a new tensor of the selected rows."""
-    new = copy.deepcopy(cache, {id(t): t for t in _tensors(cache)})
+    until ``reorder_cache`` replaces each one with a new tensor of the selected rows. A tensor without rows
+    (a layer's count of the tokens it has seen, which the model adds to in place) is copied."""
+    new = copy.deepcopy(cache, {id(t): t for t in _tensors(cache) if t.dim()})
     new.reorder_cache(index)
     return new
 

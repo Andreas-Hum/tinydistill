@@ -22,6 +22,10 @@
 - Benchmarks: four tasks of the FastFit paper's FewMany benchmark on its test sets (claim stance, argument
   topic, Amazon products, DBpedia): level with its 5-shot results where the teacher is good at the task,
   below them on Amazon products, where it is not (`examples/claim-stance55/` and the others).
+- Fix: with transformers 5.25 or newer, a teacher with linear-attention layers (such as Qwen3.5) gave scores
+  that differed from a plain forward pass. The copies of the prompt's cache that the texts and their
+  continuations run against shared its count of the tokens seen so far, so every pass added to that count.
+  Each copy now has its own.
 
 ## 0.7.1 (2026-11-09)
 
